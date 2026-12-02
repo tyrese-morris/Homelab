@@ -444,6 +444,28 @@ const data = {
           why: "This is the part that catches people. Adding Finance-Users to a folder doesn't secure it — the inherited Users entry is still sitting there granting read to the whole company. The actual security step is removing that entry, which means breaking inheritance first. Adding a permission and removing one are different operations, and only the second one locks anything down.",
           setup: ["Properties → Security → Advanced → Disable inheritance","Choose 'Convert inherited permissions into explicit permissions' so you don't lock yourself out","Remove the Users entry","Leave SYSTEM and Administrators at Full Control — removing those is how people lose access to their own folders","Add the department group with Modify"],
         }},
+      { title: "Access-based enumeration", desc: "One mapped drive, selective visibility",
+        doc: {
+          what: "A share with access-based enumeration turned on, so each user sees only the folders they can actually open. Everyone maps the same drive; the contents differ per person.",
+          why: "This is the pattern most organizations actually run — one drive letter for everyone, and the folders inside filter themselves by who you are. It beats mapping a separate drive per department, and it means a user never files a ticket about a folder they were never meant to know existed. The thing to be clear about is that it secures nothing: NTFS permissions decide what someone can open, and ABE only decides what they can see listed. Someone outside the group already couldn't get in; ABE just stops them watching the door. Treating it as a security control rather than a convenience is how people end up surprised.",
+          setup: [
+            "One share at the root of the folder tree, with 'Enable access-based enumeration' ticked in its settings",
+            "Share permission left wide — Authenticated Users, Full Control — because NTFS underneath does the real work and the more restrictive of the two always wins",
+            "On the root folder: inheritance disabled, and Authenticated Users given read and list applied to THIS FOLDER ONLY, so people can list the root and nothing flows downward",
+            "On each subfolder: inheritance disabled, broad entries removed, the owning security group added",
+            "Nothing is configured as 'hidden'. ABE has no list of its own — it reads the permissions and reflects them, so getting the ACLs right is the entire job",
+          ],
+          ref: [
+            "ABE is per-share, and the share that governs what you see is the one you connected through",
+            "It is evaluated when the connection is made — an open session keeps showing the old view until it is dropped",
+            "net use <drive> /delete, then remap, is the fastest way to prove a change",
+            "A folder everyone should reach needs no special handling: grant the access and it becomes visible automatically",
+          ],
+          shots: [
+            {src:"images/abe-setting.png", cap:"The setting itself, on the share rather than the folder. One checkbox — the work is all in the permissions underneath it."},
+            {src:"images/abe-after.png", cap:"The same mapped drive, same server, seen by a user in two groups. Two folders. Everything else on that share is still there and still enumerating for the people entitled to it."},
+          ],
+        }},
       { title: "Home folders", desc: "The H: drive, and how it builds itself",
         doc: {
           what: "A hidden share called Homes$ on the domain controller, with each user's personal folder created automatically and mapped as H: when they sign in. The path is set per account on the Profile tab.",
@@ -716,6 +738,15 @@ const data = {
         why: "Troubleshooting was the highest-weighted domain on the Network+ exam, and honestly it's where the real learning happened. A smooth build teaches you the steps; a broken one teaches you the system. I keep this log so every problem becomes a pattern I'll recognize next time — and a few of these I came back to later and found a deeper root cause than the one I first wrote down.",
       },
       children: [
+      { title: "ABE on, folder still visible", desc:"Right setting, wrong share",
+        doc: {
+          what:"Access-based enumeration enabled on a share, NTFS permissions correct and provably excluding the test user — and the folder still listed in Explorer.",
+          why:"Two separate causes stacked, and neither was the feature misbehaving.\n\nThe first was that ABE had been enabled on the child share while the client was connected through the parent. Both the folder and its parent were shared, so there were two doors into the same tree with their own separate settings, and the drive was mapped to the door without ABE on it. Settings belong to a share, not to a folder, and the share that governs what you see is the one you came in through. The same thinking explained a stray pair of shares pointing at one folder, one hidden and one not — the hidden one achieved nothing while its visible twin existed.\n\nThe second surfaced once the first was fixed: a folder that should have been hidden stayed visible because the built-in Users group was still on its ACL. On a domain-joined machine Users contains Domain Users, so granting anything to Users grants it to the whole domain. It is a common leftover from default inherited permissions and it quietly undoes careful group work.\n\nWhat makes this worth writing down is that ABE was correct throughout. It has no list of what to hide — it reads the ACLs and reflects them. A folder appearing when it shouldn't is almost always a permissions finding, not an enumeration one.",
+          fix:["Checked which path the client was actually connected to, rather than which share the setting was on","Enabled ABE on the share the drive was mapped to, and planned the removal of the duplicate shares beneath it","Dropped and remapped the drive, since ABE is evaluated at connection time and an open session keeps serving the old view","Compared the still-visible folders against the test account's real group memberships, which is what exposed the Users entry","Removed Users from that folder's ACL, leaving only the owning security group"],
+          shots: [
+            {src:"images/abe-before.png", cap:"The contradiction in one frame. The folder is listed, and the properties dialog behind it says the user has no read permission on it. Permissions were right the whole time — the enumeration was coming through a share that had no ABE on it."},
+          ],
+        }},
       { title: "Installer couldn't reach the internet", desc:"A net-installer on an isolated network",
         doc: {
           what:"Rebuilding the firewall, the installer stopped with 'Cannot reach the Netgate Servers, please verify your network settings' and shut itself down.",

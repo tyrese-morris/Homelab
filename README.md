@@ -310,6 +310,8 @@ wrong, nothing in the domain can authenticate.
 
 |Problem|Root cause|
 |-|-|
+|ABE enabled and NTFS correct, but the folder still listed|ABE was on the child share while the client connected through the parent — the setting belongs to the share you come in through|
+|A folder stayed visible after that was fixed|The built-in `Users` group was still on its ACL, and on a domain-joined machine that group contains Domain Users|
 |DHCP service running and scope Active, but no client ever leased|Scope built on `194.168.1.0` instead of `192.168.1.0` — it never matched the server's own interface|
 |Firewall installer halted: "cannot reach the Netgate servers"|A net-installer on a VM with one adapter, on an isolated host-only network|
 |Domain authenticating normally while every AD-created file was timestamped three hours early|Both DC and client drifting together — Kerberos compares the two machines to each other, not to real time|
