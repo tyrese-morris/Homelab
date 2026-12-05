@@ -259,6 +259,43 @@ must-change-at-next-logon flag, the same mechanism behind every helpdesk passwor
 
 \---
 
+## IIS — hosting an internal site
+
+Internet Information Services installed as a role and serving an internal site at its own
+hostname, over HTTP and then HTTPS. IIS sits underneath a lot of things that aren't
+obviously websites — intranet portals, line-of-business apps, Exchange's web services,
+SharePoint on-prem, and the management console of a great deal of vendor software.
+
+**A binding is three values that must be unique together: IP, port, and host name.** The
+host name is the interesting one — it's how a single server with one IP hosts many sites on
+one port. The browser sends the name it asked for in a `Host` header and IIS routes on it.
+
+HTTPS can't do that unaided: the server has to choose a certificate *before* anything can be
+decrypted, so it can't read the header yet. **SNI** resolves it by sending the hostname in
+the clear during the TLS handshake. Before SNI, every certificate needed its own IP address.
+
+**A hostname binding needs a matching DNS record**, and that record has to be created by
+hand — the client machines in this lab have A records nobody typed, because domain-joined
+machines register themselves through dynamic updates. A service name has no machine behind
+it to do that. Machines announce themselves; services get published by an administrator.
+
+**Application pools** are the isolated worker process each site runs in, so one site
+crashing doesn't take the others with it. Each pool runs as an identity, and that identity —
+not the person browsing — is what needs permission when a site reaches a file share or a
+database.
+
+Every certificate warning reduces to three checks:
+
+| Check | Fails when |
+| --- | --- |
+| Issued by an authority the client trusts | self-signed, or an internal CA the client doesn't have |
+| Name on the certificate matches the name typed | browsing by a name it wasn't issued for |
+| Inside its validity dates | expired |
+
+Knowing *which* of the three is failing is most of what troubleshooting TLS consists of.
+
+---
+
 ## Troubleshooting log
 
 Real failures, root causes, and fixes. I keep this because a build that breaks teaches

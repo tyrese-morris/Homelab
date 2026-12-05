@@ -717,6 +717,80 @@ const data = {
       { title: "Network+ (N10-009)", desc: "✓ Earned" },
       { title: "Security+ (SY0-701)", desc: "In progress" },
     ]},
+    { title: "IIS lab", desc: "Hosting an internal site", color: "var(--teal)",
+      doc: {
+        what: "Internet Information Services — Microsoft's web server — installed as a role, serving an internal site at its own hostname over both HTTP and HTTPS.",
+        why: "IIS sits underneath a lot of things that are not obviously websites: intranet portals, internal line-of-business applications, Exchange's web services, SharePoint on-premises, and the management console of a surprising amount of vendor software. When a ticket says the intranet is down, IIS is where you look. It is not a growth area, it is a maintenance reality — which is exactly why it still appears in a systems administrator job description. Building one from nothing also forces the pieces to connect: the site needs a binding, the binding needs a DNS record, and the certificate needs to match the name in both.",
+      },
+      children: [
+        { title: "The role and the default site", desc: "Install does less than you'd think",
+          doc: {
+            what: "The Web Server (IIS) role, which arrives with a Default Web Site already running and serving a splash page out of C:\\inetpub\\wwwroot.",
+            why: "That default site matters more than it looks, because it holds a binding on port 80 for every IP address with no hostname attached. It is a catch-all, and it will answer any request that no other site claims — which makes it the thing quietly responding when you think your own site is broken.",
+            setup: ["Install-WindowsFeature Web-Server -IncludeManagementTools","Browsed http://localhost to confirm the default site answers","Created C:\\Sites\\LabApp with an index.html in it","Sites → Add Website, pointed at that folder, on port 8080"],
+            ref: [
+              "index.html is one of the default documents IIS looks for when a request names no file — the list is ordered, and the first match in the folder wins",
+              "Port 8080 was temporary: the Default Web Site already owned port 80 on all IPs with no hostname, and a binding has to be unique on IP + port + hostname",
+              "A site created with a conflicting binding is created successfully and then silently fails to start",
+            ],
+          }},
+        { title: "Bindings", desc: "IP, port, hostname — the three that must be unique",
+          doc: {
+            what: "The binding is what decides which site answers a request. It is three values together: IP address, port, and host name.",
+            why: "The hostname is the interesting one. It is how a single server with one IP address hosts fifty sites on port 443 — not fifty addresses and not fifty ports, but one of each with the hostname doing the sorting. The browser sends the name it asked for in a Host header, IIS reads it and routes accordingly. Once I understood that, port 8080 stopped being necessary: adding the hostname made the binding unique, so the site could move back to port 80 and share it with the default site.",
+            setup: ["Edited the binding from port 8080 to port 80 with host name labapp.lab.local","Added a second binding for https on port 443 with the self-signed certificate attached","Left Server Name Indication available for the HTTPS binding, which is what lets several certificates share one port"],
+            ref: [
+              "HTTP can route by hostname because the Host header arrives in plain text",
+              "HTTPS has a chicken-and-egg problem: the server must choose a certificate before anything can be decrypted",
+              "SNI solves it by sending the hostname in the clear during the TLS handshake — before SNI, every certificate needed its own IP address",
+            ],
+            shots: [
+              {src:"images/iis-binding-https.png", cap:"Adding the HTTPS binding. The existing list shows one http binding carrying the hostname, which is what allows this site and the default site to share port 80 without conflicting."},
+            ],
+          }},
+        { title: "Publishing the name in DNS", desc: "Machines register themselves, services don't",
+          doc: {
+            what: "An A record for labapp pointing at the domain controller's address, so the hostname in the binding actually resolves.",
+            why: "The record and the binding do two different jobs with the same name. DNS answers 'which machine' and gets the browser to the front door; the Host header answers 'which site on that machine'. Neither is any use alone. What made this worth understanding is why it had to be created by hand at all: the client machine in this lab has an A record nobody typed, because domain-joined machines perform dynamic updates and register themselves. A service name has no machine behind it to do that. Machines announce themselves; services get published by an administrator, and that holds as true for a load balancer address at a large company as it does here.",
+            setup: ["DNS Manager → lab.local → New Host (A), name labapp, pointing at the server's address","Confirmed resolution before troubleshooting anything in IIS"],
+            shots: [
+              {src:"images/iis-dns-record.png", cap:"The zone afterwards. Note the Timestamp column: lab-dc01 is static because the promotion created it, LL-Worker carries a timestamp because it registered itself through dynamic updates, and labapp was typed by hand because no machine is going to claim that name."},
+            ],
+          }},
+        { title: "Application pools", desc: "Isolation, and an identity that surprises people",
+          doc: {
+            what: "The isolated worker process a site runs in. Each pool is its own w3wp.exe, and adding a website creates one automatically.",
+            why: "Pools exist for isolation: a site that hangs, leaks memory or crashes takes down its own worker process and nothing else. Without them one bad application takes every site on the server with it. The part worth remembering is the pool's identity — the Windows account the process runs as, which defaults to a virtual ApplicationPoolIdentity. The moment a site needs something off the server, a file share or a database, it is the pool's identity that needs the permission, not the person browsing the page. That catches people out, because the instinct is to check the user.",
+            ref: [
+              "Get-Website and Get-IISAppPool list sites and pools from PowerShell",
+              "503 Service Unavailable almost always means the pool has stopped — check it before anything else",
+              "A pool commonly stops because its identity's password changed, or it crashed enough times to trip rapid-fail protection",
+            ],
+          }},
+        { title: "HTTPS and certificates", desc: "Three checks, and which one failed",
+          doc: {
+            what: "A self-signed certificate created in IIS and bound to the site on port 443, serving the page over TLS.",
+            why: "Every certificate warning a browser has ever shown comes down to three checks: is the certificate issued by an authority the client trusts, does the name on it match the name that was typed, and is it inside its validity dates. Knowing which of the three has failed is most of what troubleshooting TLS consists of. A self-signed certificate fails the first by definition — the encryption works perfectly, it is the identity half that nothing vouches for. Browsing by a name the certificate was not issued for fails the second, which is how I got two separate problems out of one certificate.",
+            setup: ["Server Certificates → Create Self-Signed Certificate","Added an https binding on port 443 and attached it","Browsed the site and read the error rather than clicking past it"],
+            fix: ["ERR_CERT_COMMON_NAME_INVALID is the name check failing, not the trust check — the certificate was issued for the server's name and I had typed a different one","New-SelfSignedCertificate -DnsName <the site name> produces one with the right name and removes that warning","The untrusted-issuer warning stays regardless, because nothing vouches for a certificate you signed yourself","Clearing that one properly means running an internal certificate authority and distributing its root certificate by Group Policy, which is how organizations get clean padlocks on internal sites without buying certificates"],
+            shots: [
+              {src:"images/iis-cert-name-mismatch.png", cap:"The name check failing. The error code says exactly which of the three checks it is, which is more useful than the headline — the connection is encrypted, it is the identity that is unverified."},
+              {src:"images/iis-https-working.png", cap:"The site over TLS on its published name. Still flagged as not secure because the certificate is self-signed, which is the honest state of affairs rather than a fault."},
+            ],
+          }},
+        { title: "Status codes worth knowing", desc: "Where each one sends you",
+          doc: {
+            what: "IIS writes one line per request to C:\\inetpub\\logs\\LogFiles, and the status code tells you which part of the stack to look at.",
+            why: "The codes are a routing table for your attention. 401 and 403 look similar and are not: 401 is authentication failing, 403 is an authenticated user being refused, which usually means NTFS permissions on the content folder rather than anything in IIS. And 503 is the one you will actually meet most.",
+            ref: [
+              "401 — authentication failed; check the site's Authentication settings",
+              "403 — authenticated but not authorized; check NTFS on the content folder",
+              "404 — not found; check the physical path and the default document list",
+              "500 — the application itself broke; its own logs, not IIS",
+              "503 — Service Unavailable, and almost always a stopped application pool",
+            ],
+          }},
+      ]},
     { title: "Roadmap", desc: "Where the lab goes next", color: "var(--pink)",
       doc: {
         what: "The planned build-out, sequenced alongside my certification track.",
@@ -738,6 +812,15 @@ const data = {
         why: "Troubleshooting was the highest-weighted domain on the Network+ exam, and honestly it's where the real learning happened. A smooth build teaches you the steps; a broken one teaches you the system. I keep this log so every problem becomes a pattern I'll recognize next time — and a few of these I came back to later and found a deeper root cause than the one I first wrote down.",
       },
       children: [
+      { title: "Three failures, one at a time", desc:"Standing up a site, layer by layer",
+        doc: {
+          what:"Publishing an internal site produced three different failures in a row, each one hidden behind the last.",
+          why:"The value of this one is not any single fault — none were hard — it is that the error changed each time, and the change is what told me I had actually fixed something rather than shuffled things around.\n\nFirst, DNS_PROBE_FINISHED_NXDOMAIN. The name did not exist, so the browser never left the client. Nothing about IIS was involved and nothing in IIS would have helped.\n\nWith the record created, the error vanished and the wrong page appeared: the default site answering instead of mine. The request had reached the server, but my site was stopped, so IIS fell through to the catch-all binding that answers anything no other site claims.\n\nWith the site started it still served the wrong page — and that was the browser, holding the version it had cached minutes earlier. The fix had been correct for several minutes before I could see it.\n\nThat last one is the fourth stale-cache problem in this lab, after an access token, an SMB session and computer policy applying at boot. The pattern is always the same: the change was right and something was still serving the old answer. Worth knowing because the instinct when a fix does not work is to change the fix.",
+          fix:["Read the error rather than the symptom — NXDOMAIN is name resolution and says so, which rules out everything downstream of it","Created the A record, then watched the error change rather than assuming the job was done","Started the site, which is what stopped the default site catching requests meant for it","Hard refreshed, which is the step that is always worth taking before believing a fix failed"],
+          shots: [
+            {src:"images/iis-nxdomain-and-stopped.png", cap:"Two problems in one frame. The browser reports a name that does not resolve, while the console behind it shows the site stopped — so even once DNS worked there was a second failure waiting underneath."},
+          ],
+        }},
       { title: "ABE on, folder still visible", desc:"Right setting, wrong share",
         doc: {
           what:"Access-based enumeration enabled on a share, NTFS permissions correct and provably excluding the test user — and the folder still listed in Explorer.",
@@ -932,7 +1015,7 @@ document.addEventListener("keydown", e => { if (e.key === "Escape") closeDocs();
 const TOP_ORDER = ["Physical layer", "Certifications", "Virtual layer"];
 const BOT_ORDER = ["VLAN lab", "pfSense firewall lab", "Wireshark labs",
                    "Group Policy lab", "Shares & permissions", "OU structure",
-                   "Roadmap", "Troubleshooting log"];
+                   "IIS lab", "Roadmap", "Troubleshooting log"];
 
 const rootOnly = Object.assign({}, data);
 delete rootOnly.children;
