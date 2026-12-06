@@ -249,6 +249,26 @@ glance instead of something you dig out of a report.
 **What this demonstrates:** GPO precedence and inheritance, link order, User vs Computer
 configuration, UNC-based policy paths, and RSoP diagnostics.
 
+### Delegated administration
+
+A Helpdesk group granted password-reset rights over a single OU, and nothing else anywhere
+— tested with an ordinary account holding no administrative rights of its own.
+
+The alternative is putting technicians in Domain Admins, at which point everyone who
+answers the phone can delete the domain. Delegation keeps the blast radius inside one OU
+and the number of people with full domain control small.
+
+Underneath, the wizard writes an **ACE onto the OU's access control list** — the same
+permission model as NTFS, applied to directory objects instead of files. On the Security
+tab the granted right shows only as *Special permissions*, ticked and greyed, because it's
+too granular for the simple view; Advanced shows `Reset password`, applying to descendant
+user objects.
+
+**There is no undelegate wizard.** Removing one means deleting the entry from that Advanced
+view by hand, which is why delegations accumulate in real environments — easy to grant,
+invisible unless you look, and rarely audited. *"Who has rights on this OU?"* is an access
+review question, and that tab is where the answer lives.
+
 ### The domain client
 
 !\[Windows sign-in screen showing "Sign in to: LAB"](images/domain-join-signin.png)

@@ -518,6 +518,28 @@ const data = {
           why: "These are the moves I want to be automatic, not something I look up: they're the fastest way to be useful on a real support queue from day one.",
           setup: ["Reset a password and require a change at next logon","Unlock a locked-out account from the Account tab","Disable and re-enable accounts","Move users between OUs","Add users to security groups"],
         }},
+      { title: "Delegation of Control", desc: "Least privilege, applied to administration",
+        doc: {
+          what: "A Helpdesk security group granted the right to reset passwords for users in one OU, and nothing else anywhere. Tested with an ordinary account that holds no administrative rights of its own.",
+          why: "A helpdesk needs to reset passwords and unlock accounts. The lazy way to arrange that is to put the technicians in Domain Admins, and now everyone who answers the phone can delete the domain. Delegation is the alternative: a specific right, over a specific OU, for a specific group.\n\nThis is the one piece of the lab that describes my own job from the other side. At work I can change security group membership and reset passwords without being a Domain Admin, which means somebody delegated those rights to a group I am in. Building it myself turned something I use daily into something I can explain.\n\nThe benefit worth naming is the blast radius. A mistake made with delegated rights is confined to the OU they were granted over, and the number of people holding full domain control stays small — which is the whole argument for least privilege, applied to administration rather than to users.",
+          setup: [
+            "Created a Helpdesk global security group and put a single non-administrative test account in it",
+            "Right-clicked the parent OU → Delegate Control → selected the group → ticked only 'Reset user passwords and force password change at next logon'",
+            "Installed RSAT on the client with Add-WindowsCapability, so the test ran from a workstation rather than from the domain controller console",
+            "Signed in as the delegated user and confirmed the password reset worked inside the delegated OU",
+          ],
+          ref: [
+            "Underneath, the wizard writes an ACE onto the OU's access control list — the same permission model as NTFS, applied to directory objects instead of files",
+            "On the OU's Security tab the granted right shows only as 'Special permissions', ticked and greyed: too granular for the simple view, readable under Advanced",
+            "Create all child objects and Delete all child objects stay unticked, which is the scope holding",
+            "There is no undelegate wizard — removing a delegation means deleting the entry from that Advanced view by hand",
+            "Which is why delegations accumulate: they are easy to grant, invisible unless you look, and nobody audits them. 'Who has rights on this OU' is a real access-review question and that tab is the answer",
+            "Common delegations in practice: password reset and unlock, group membership, create and delete users, join computers to the domain, link GPOs",
+          ],
+          shots: [
+            {src:"images/ad-delegation-acl.png", cap:"The OU's access control list with the delegated group in it, beside the built-in entries. 'Special permissions' ticked and greyed is the granted right being too specific for this view to name; Create and Delete child objects left clear is the scope doing its job."},
+          ],
+        }},
       { title: "User templates", desc: "Three ways to provision, and when each wins",
         doc: {
           what: "A disabled user object, _TEMPLATE_Finance, pre-filled with the department, company, security group membership and home folder path common to every Finance account. New users are created by copying it.",
