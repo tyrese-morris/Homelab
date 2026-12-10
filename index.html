@@ -813,6 +813,84 @@ const data = {
             ],
           }},
       ]},
+    { title: "Print services lab", desc: "A print server, and why you wouldn't build one this way", color: "var(--teal)",
+      doc: {
+        what: "The Print Services role on the domain controller, serving a shared printer with scoped permissions, and an attempt to deploy that printer to users through Group Policy.",
+        why: "Printing is the least glamorous thing a systems administrator owns and one of the highest-volume sources of tickets, so knowing how the pieces fit saves real time. It is also the clearest worked example of least privilege on a non-file object: a printer has three distinct rights, they map cleanly onto three different job roles, and the difference between them is obvious once you have set them. The second reason is security. Print spooling is the subject of one of the most consequential Windows vulnerabilities of the last decade, and the hardening that followed it changed how print deployment works. You cannot discuss print services sensibly without discussing PrintNightmare.",
+        ref: [
+          "Built on LAB-DC01 because the lab has one server — but see the PrintNightmare node, because that is not a decision you would repeat in production",
+          "Printer: Finance-Printer, Standard TCP/IP port at 192.168.1.240, Generic / Text Only driver",
+        ],
+      },
+      children: [
+        { title: "The role and the queue", desc: "A printer is a queue, not a device",
+          doc: {
+            what: "Install-WindowsFeature Print-Services -IncludeManagementTools, then a printer created through the Network Printer Installation Wizard with a Standard TCP/IP port.",
+            why: "The thing Windows calls a printer is a queue plus a driver plus a port, not a physical machine. That separation is why the lab works with no hardware at all: the TCP/IP port points at an address where nothing answers, and every other part of the system behaves exactly as it would in an office. Jobs queue, permissions apply, policies deploy. Only the final hop fails, and that hop is the part you learn least from.",
+            setup: [
+              "Install-WindowsFeature Print-Services -IncludeManagementTools",
+              "Print Management → Printers → Add Printer → Add a TCP/IP or Web Services printer by address",
+              "Port 192.168.1.240, deliberately outside the DHCP pool",
+              "Driver Generic / Text Only, share name Finance-Printer, location Building A, 2nd Floor",
+            ],
+            ref: [
+              "Queue Status Ready means the spooler accepted the configuration, not that anything can print — there is no device at that address",
+              "The Location field exists to be searched: it only becomes useful if the printer is published to the directory",
+              "Publishing creates a printQueue object in AD, visible in ADUC with Advanced Features turned on, which users can search by location or model",
+            ],
+          }},
+        { title: "The three print rights", desc: "Print, Manage documents, Manage this printer",
+          doc: {
+            what: "A printer's Security tab, with Everyone removed and two groups granted different rights.",
+            why: "These three rights are the cleanest least-privilege example in Windows, because each one corresponds to a real person doing a real job.\n\nPrint submits a job and manages your own. That is the end user.\n\nManage documents pauses, resumes, restarts and deletes other people's jobs. That is the help desk — it is the permission that lets a technician clear someone's stuck job without being able to touch anything else. It does not include the right to print.\n\nManage this printer changes settings, sharing, permissions and the queue itself. That is the administrator.\n\nI gave the help desk group Manage documents with Print deliberately unticked, which is the same shape as the OU delegation elsewhere in this lab: a narrow right that solves the actual ticket and nothing more.",
+            setup: [
+              "Created the security group Finance-Printer-Users in ADUC",
+              "Printer Properties → Security → added it, granted Print",
+              "Removed Everyone",
+              "Added the Helpdesk group with Manage documents only",
+              "Left CREATOR OWNER alone — that is what lets a user delete their own job without any granted right",
+            ],
+            ref: [
+              "Permissions live on the resource, against the group's SID. A group object's own Security tab is a different thing entirely: it controls who may edit the group",
+              "Removing Everyone breaks the connection, not just the printing — the access check happens when the client connects, the same as access-based enumeration",
+              "ALL APPLICATION PACKAGES and an unresolvable S-1-15-3-… entry are normal. The S-1-15-3 prefix marks a capability SID, which is how sandboxed Store apps are granted the ability to print. Leave them",
+              "An unresolvable S-1-5-21-… SID means something different — that prefix is domain-issued, so it is a deleted account",
+            ],
+            shots: [
+              {src:"images/print-permissions.png", cap:"The help desk entry, which is the one worth looking at: Manage documents allowed, Print and Manage this printer both unticked. A technician can clear a stuck job and can do nothing else to this printer."},
+            ],
+          }},
+        { title: "Deploying it with Group Policy", desc: "Two mechanisms, one of them obsolete",
+          doc: {
+            what: "A GPO linked at the Planets OU, security-filtered to the printer's group, intended to put the printer on users' machines automatically.",
+            why: "Sharing a printer makes it reachable. Deploying it makes it appear without the user doing anything, and that difference is what makes a print server a print server rather than a share.\n\nThere are two ways to do it and only one of them is current. Print Management offers Deploy with Group Policy, which writes into Deployed Printers under Windows Settings. That is the old mechanism — it descends from PushPrinterConnections.exe in the Server 2003 R2 print management pack, it is thinly maintained, and it failed here. The current method is Group Policy Preferences → Printers, which supports Update semantics and item-level targeting.\n\nItem-level targeting is the real argument for Preferences. Scoping a GPO by security filtering works, but it costs one GPO per audience. Targeting is evaluated per item, so a single GPO can hand the Finance printer to Finance, the HR printer to HR and the lobby printer to everyone, with no filtering at all. That is how it is done at any scale.\n\nFurther out, this whole layer is being removed rather than improved: Universal Print puts the queue in Azure, authenticates with Entra ID, assigns printers through Intune, and deletes the domain-joined spooler from the picture entirely.",
+            setup: [
+              "Created the GPO Printer Deployment and linked it at the Planets OU",
+              "Scope → Security Filtering → removed Authenticated Users, added Finance-Printer-Users",
+              "Delegation → added Authenticated Users back with Read only",
+              "Print Management → Deploy with Group Policy → per user — this is the legacy path and it did not work; see the troubleshooting log",
+            ],
+            ref: [
+              "Removing Authenticated Users from Security Filtering also removes its Read permission. Since MS16-072, user policy is retrieved in the computer's context, so the computer account must still be able to read the GPO — without Read restored on the Delegation tab the GPO silently stops applying to everyone, including the group you filtered to",
+              "The Preferences Action dropdown decides everything: Create makes it once and never touches it again, Replace deletes and rebuilds it on every refresh, Update creates it if absent and corrects it if present, Delete removes it. Update is almost always the right answer; Replace is the one that rebuilds a user's printer every ninety minutes",
+              "Deployed Printers applies at logon. Preferences apply on refresh",
+            ],
+            shots: [
+              {src:"images/print-cse-warning.png", cap:"The whole lab in one line: Windows failed to apply the Deployed Printer Connections settings. Policy delivered, extension ran, extension could not do the job — and gpresult still called the GPO Applied."},
+            ],
+          }},
+        { title: "PrintNightmare", desc: "Why the spooler doesn't belong on a DC",
+          doc: {
+            what: "CVE-2021-34527, the 2021 Print Spooler remote code execution vulnerability, and the hardening that followed it.",
+            why: "The spooler accepted a print driver from a remote client and loaded it, and drivers run as SYSTEM. Any authenticated domain user could therefore run code as SYSTEM on any machine running the spooler. On a domain controller that is not a server compromise, it is a domain compromise — the entire directory, every account, every password hash.\n\nI built this on a domain controller because the lab has one server, and that is exactly the configuration the vulnerability made indefensible. The standing guidance since 2021 is to disable the Print Spooler service on every domain controller, and to run print services on a dedicated member server instead. Noting that honestly is more useful than quietly building it the wrong way.\n\nThe fixes changed how deployment behaves, which is why this node sits next to the one above it. RestrictDriverInstallationToAdministrators now defaults to 1, so standard users cannot install a print driver from a server — a sane default that also breaks naive deployment. And Windows Protected Print Mode goes further: it refuses third-party v3 drivers entirely, forces every printer through the built-in IPP class driver, and runs the spooler with reduced privilege. The Generic / Text Only driver used here is a legacy v3 driver, so the client flags this printer as unavailable under protected print mode. That flag is the hardening working, not a fault.",
+            ref: [
+              "Stop-Service Spooler and set it Disabled on every domain controller",
+              "Point and Print Restrictions is the policy that governs whether clients may fetch drivers from a server, and where from",
+              "Windows Protected Print Mode is the modern answer to 'how would you harden print services' — not 'patch the spooler'",
+              "The spooler fix for a jammed queue, worth knowing cold: Stop-Service Spooler, clear C:\\Windows\\System32\\spool\\PRINTERS, Start-Service Spooler",
+            ],
+          }},
+      ]},
     { title: "Roadmap", desc: "Where the lab goes next", color: "var(--pink)",
       doc: {
         what: "The planned build-out, sequenced alongside my certification track.",
@@ -834,6 +912,34 @@ const data = {
         why: "Troubleshooting was the highest-weighted domain on the Network+ exam, and honestly it's where the real learning happened. A smooth build teaches you the steps; a broken one teaches you the system. I keep this log so every problem becomes a pattern I'll recognize next time — and a few of these I came back to later and found a deeper root cause than the one I first wrote down.",
       },
       children: [
+      { title: "Deployed printer never arrived", desc:"Three causes, and 'Applied' meaning nothing",
+        doc: {
+          what:"A printer deployed by Group Policy that never appeared on the client, through three distinct causes stacked behind one another.",
+          why:"The first was mine and it was silent. The Deploy with Group Policy dialog has a checkbox for per-user and a separate Add button, and ticking the box without clicking Add closes the dialog cleanly, writes nothing, and reports no error. What exposed it was a field I had never had a reason to read before: the GPO's Settings tab lists User Revisions and Computer Revisions as 0 (AD), 0 (SYSVOL). Those are version counters that increment whenever settings change, so zero means nothing has ever been written into that GPO. The Modified timestamp was recent and misleading — it reflected the security filtering change, not a settings change.\n\nThe second was that the test user had never been added to the security group the GPO was filtered to. Obvious in hindsight, invisible from the server.\n\nThe third is the one worth the entry. With the GPO populated and the user in the group, gpresult listed Printer Deployment under Applied Group Policy Objects, the token carried the group — and no printer appeared. gpupdate said why: Windows failed to apply the Deployed Printer Connections settings. Applied does not mean the settings took effect. It means policy was delivered to the client-side extension. Whether that extension succeeded is a separate question with a separate answer, and the Component Status section of gpresult /h is where it lives.\n\nThe logs were a dead end — the HTML report reserved space for an error and printed none, the Application log held nothing, and both PrintService channels were empty. So rather than guessing at a third theory, I ran the operation the extension was attempting, by hand: Add-Printer -ConnectionName. It succeeded immediately. That single result cleared permissions, group membership, driver availability, name resolution and the spooler all at once, and left the legacy CSE as the only remaining suspect.",
+          fix:[
+            "Read the revision counters on the Settings tab before trusting that a GPO contains anything — 0 (AD), 0 (SYSVOL) means empty regardless of what the Modified date says",
+            "Those same counters are a replication check: AD and SYSVOL should match, and drift between them means a SYSVOL replication problem rather than a policy problem",
+            "Treated Applied in gpresult /r as 'delivered', and used Component Status in gpresult /h to find out whether the extension actually succeeded",
+            "When instrumentation says nothing, reproduce the failing operation somewhere it has to report an error — Add-Printer did in one line what three event logs would not",
+            "Stopped troubleshooting the legacy mechanism once it was isolated. Deployed Printers is obsolete; Group Policy Preferences → Printers is the current method, and Universal Print with Intune assignment is where this is actually heading",
+          ],
+          ref:[
+            "Also learned here: the modern logging layout. Windows Logs are the classic four. Anything added to Windows in the last fifteen years writes to its own channel under Applications and Services Logs, and several of those ship disabled. A component that appears to log nothing is usually logging somewhere else",
+          ],
+          shots: [
+            {src:"images/print-cse-failed.png", cap:"Group Policy Infrastructure succeeded, Deployed Printer Connections failed — and the box reserved for the error is empty. The report names the application event log, which held nothing either."},
+            {src:"images/print-manual-connect.png", cap:"The step that ended the investigation. The same connection the extension was failing to make, run by hand, succeeded silently and the printer appeared. Everything built was correct; only the legacy mechanism was broken."},
+          ],
+        }},
+      { title: "Printer wouldn't share", desc:"The driver was local-only",
+        doc: {
+          what:"A newly created printer whose Share this printer checkbox was greyed out and could not be ticked.",
+          why:"The printer had been created against the Microsoft Print to PDF driver, which is a local-only driver by design — there is no sharing path for it, so Windows disables the control rather than explaining itself. My first theory was the port, and changing to a Standard TCP/IP port did not fix it, which is the part worth recording: a plausible fix that changes nothing is information, and the right response is to stop and look again rather than try a third guess. Recreating the printer with the Generic / Text Only driver made the checkbox available immediately.",
+          fix:[
+            "Recreated the printer with a shareable driver — Generic / Text Only works for a lab queue with no hardware behind it",
+            "Took the general shape: a greyed-out control is a capability statement, not a permissions problem. Something about the object makes the option meaningless, and the question is what",
+          ],
+        }},
       { title: "Three failures, one at a time", desc:"Standing up a site, layer by layer",
         doc: {
           what:"Publishing an internal site produced three different failures in a row, each one hidden behind the last.",
@@ -1037,7 +1143,7 @@ document.addEventListener("keydown", e => { if (e.key === "Escape") closeDocs();
 const TOP_ORDER = ["Physical layer", "Certifications", "Virtual layer"];
 const BOT_ORDER = ["VLAN lab", "pfSense firewall lab", "Wireshark labs",
                    "Group Policy lab", "Shares & permissions", "OU structure",
-                   "IIS lab", "Roadmap", "Troubleshooting log"];
+                   "IIS lab", "Print services lab", "Roadmap", "Troubleshooting log"];
 
 const rootOnly = Object.assign({}, data);
 delete rootOnly.children;
