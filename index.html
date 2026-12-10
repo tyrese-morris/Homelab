@@ -817,9 +817,20 @@ const data = {
       doc: {
         what: "The Print Services role on the domain controller, serving a shared printer with scoped permissions, and an attempt to deploy that printer to users through Group Policy.",
         why: "Printing is the least glamorous thing a systems administrator owns and one of the highest-volume sources of tickets, so knowing how the pieces fit saves real time. It is also the clearest worked example of least privilege on a non-file object: a printer has three distinct rights, they map cleanly onto three different job roles, and the difference between them is obvious once you have set them. The second reason is security. Print spooling is the subject of one of the most consequential Windows vulnerabilities of the last decade, and the hardening that followed it changed how print deployment works. You cannot discuss print services sensibly without discussing PrintNightmare.",
+        fix: [
+          "Best practice, stated up front: print services belong on a dedicated member server, never on a domain controller",
+          "The Print Spooler is a service that accepts and loads drivers submitted from the network, and drivers execute as SYSTEM. On a member server a compromise costs you a print server. On a domain controller it costs you the directory — every account and every password hash in the domain",
+          "So the standing guidance is two-sided: run the spooler on a dedicated server such as LAB-PS01, and disable the Print Spooler service entirely on every domain controller",
+          "A dedicated server is also the ordinary operational answer. Drivers are the single most common cause of print problems, and a server that does nothing but print can be restarted, patched, driver-cleaned or rebuilt in the middle of the day without touching authentication, DNS, DHCP or Group Policy",
+          "It separates administration too: a print server can be delegated to a help desk team without handing anyone rights on a domain controller",
+          "Built here on LAB-DC01 only because the lab currently runs one server. Recording that as a known deviation rather than quietly building it wrong — a dedicated print server is on the roadmap",
+        ],
         ref: [
-          "Built on LAB-DC01 because the lab has one server — but see the PrintNightmare node, because that is not a decision you would repeat in production",
           "Printer: Finance-Printer, Standard TCP/IP port at 192.168.1.240, Generic / Text Only driver",
+          "Stop-Service Spooler ; Set-Service Spooler -StartupType Disabled — run on every DC",
+        ],
+        shots: [
+          {src:"images/print-share-browse.png", cap:"The print share sitting in the server's share list alongside the file shares. Both are published over SMB from the same server, so they enumerate together — which is also why this server is doing two jobs that should be split across two."},
         ],
       },
       children: [
@@ -897,6 +908,8 @@ const data = {
         why: "Each step stacks on the one before it: hybrid identity extends the on-prem AD I already run, deeper OU and GPO work compounds with Network+ and Security+ topics, and IAM tooling turns directory fundamentals into a specialization.",
       },
       children: [
+      { title: "Dedicated member server", desc: "Get roles off the DC",
+        doc: { what:"A second Windows Server joined to lab.local as a member server, to carry print services and file shares instead of running them on the domain controller.", why:"The lab grew on one server because that is what one server allows, and it now runs roles that no production domain controller should: print spooling above all, plus the file shares. Splitting them is the single largest correctness gap between this lab and a real environment. It also unlocks the things a one-server lab cannot demonstrate — DFS namespaces with real folder targets on separate servers, and disabling the Print Spooler on the DC entirely, which is the standing guidance after PrintNightmare." }},
       { title: "Hybrid cloud", desc: "Azure AD Connect",
         doc: { what:"Sync lab.local identities to Microsoft Entra ID using Azure AD Connect.", why:"Hybrid identity — on-prem AD synced to the cloud — is how most real organizations operate today. Building it here connects my Azure certification to a domain I actually run." }},
       { title: "Deeper OU / GPO work", desc: "Grows with Net+ & Sec+",
