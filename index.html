@@ -902,14 +902,113 @@ const data = {
             ],
           }},
       ]},
+    { title: "DFS lab", desc: "A namespace, replication, and a file server migration with no downtime", color: "var(--blue)",
+      doc: {
+        what: "A domain-based DFS namespace at \\\\lab.local\\Shares, DFS Replication between LAB-DC01 and a new member server, and the Finance share migrated from the domain controller to the file server without changing a single mapped drive.",
+        why: "Every share path contains a server name, and that name is the problem. It gets baked into mapped drives, Group Policy drive mappings, desktop shortcuts, links inside documents and scripts. So the moment a file server runs out of disk, needs replacing, or simply shouldn't be a domain controller any more, there is no clean way to move the data — every reference breaks. DFS puts a layer of indirection in front of the share, the same way DNS does for IP addresses: users address \\\\lab.local\\Shares\\Finance, which names the domain and no machine at all, and the server behind it can change without anyone noticing.\n\nThat is also exactly why this lab was worth building rather than reading about. The file shares were sitting on the domain controller, which is the wrong place for them. DFS is the tool that moved them off, during the evening, with no downtime and nothing for a user to be told.",
+        ref: [
+          "Namespace: \\\\lab.local\\Shares — domain-based, Windows Server 2008 mode",
+          "Namespace server: LAB-FS01 (not the DC)",
+          "Replication group members: LAB-DC01 and LAB-FS01, full mesh, continuous, full bandwidth",
+        ],
+      },
+      children: [
+        { title: "LAB-FS01, a member server", desc: "What a member server is, and why DFS needed one",
+          doc: {
+            what: "A second Windows Server 2022 VM joined to lab.local as a member server, placed in its own Servers OU, built to be the other half of a DFS pair.",
+            why: "A member server is domain-joined but is not a domain controller. It holds no copy of the directory database and no NTDS.dit; it trusts the DC to say who people are, and otherwise just runs whatever it is there to run. Two consequences are worth knowing: it keeps its local SAM database and local accounts, which a domain controller loses at promotion (which is why DSRM exists as a separate break-glass password), and the Domain Admins group is added to its local Administrators group automatically when it joins, which is how a domain admin can log into any server without being granted it explicitly — and why one compromised domain admin account is every server at once.\n\nDFS Replication needs two servers by definition; there is nothing to replicate to otherwise. But the deeper reason for building this one is that in any real environment, member servers are the overwhelming majority and the domain controller runs AD DS, DNS, DHCP and as close to nothing else as possible. This lab had drifted a long way from that.",
+            setup: [
+              "Windows Server 2022 Standard with Desktop Experience — Server Core is the better production choice for an infrastructure server, but it would have turned a DFS lab into a Server Core lab",
+              "Renamed to LAB-FS01 and rebooted BEFORE joining the domain, so the computer object in AD carries the right name",
+              "Addressed by DHCP reservation at 192.168.1.154 rather than a static address on the NIC",
+              "DNS pointed at 192.168.1.100 — the domain controller, and nothing else",
+              "Add-Computer -DomainName lab.local -Credential (Get-Credential) -Restart",
+              "Created a Servers OU at the domain root and moved the computer object into it",
+            ],
+            ref: [
+              "Both approaches to server addressing are current: a static IP on the NIC, or a DHCP reservation bound to the MAC. The rule for choosing is that anything DHCP itself depends on gets a hard static address — domain controllers, DNS servers, the DHCP server. A file server is fine either way",
+              "A reservation only works if the client is actually set to obtain an address automatically. A manually configured IP that happens to match the reservation is not using it at all",
+              "Servers do not belong in the same OU as workstations, because the OU is what decides which GPOs reach a machine. A USB-blocking policy linked at the workstation OU would land on a file server",
+              "Domain Controllers is a built-in OU and must stay that way — the Default Domain Controllers Policy carries the user rights assignments that make a DC a DC",
+              "Computers is a container, not an OU, so no GPO can be linked to it. redircmp \"OU=Workstation,DC=lab,DC=local\" redirects newly joined machines into a real OU; redirusr does the same for users",
+            ],
+          }},
+        { title: "The namespace", desc: "Pointers, not files",
+          doc: {
+            what: "A domain-based namespace at \\\\lab.local\\Shares, hosted on LAB-FS01, with folders pointing at the shares that already existed on LAB-DC01.",
+            why: "A namespace is a virtual folder tree. It contains no files at all — only pointers. A client opening \\\\lab.local\\Shares\\Finance asks the namespace server what that path means, is told it is really \\\\LAB-DC01\\Finance, and connects straight there. That redirect is called a referral, and once it has happened the namespace server is out of the path entirely; file traffic never touches it.\n\nThe important property is what the user-facing path does not contain: any machine name. lab.local is the domain. That is the whole point.",
+            setup: [
+              "Install-WindowsFeature FS-FileServer, FS-DFS-Namespace, FS-DFS-Replication -IncludeManagementTools",
+              "DFS Management → New Namespace → server LAB-FS01, name Shares",
+              "Domain-based namespace, Windows Server 2008 mode enabled",
+              "New Folder → Finance → folder target \\\\LAB-DC01\\Finance",
+            ],
+            ref: [
+              "Four terms: the namespace SERVER hosts it, the namespace ROOT is the top of the tree (\\\\lab.local\\Shares), a FOLDER is a virtual folder inside it, and a FOLDER TARGET is the real share it points at",
+              "Domain-based stores the configuration in AD, so the path is \\\\domain\\namespace and several servers can host it. Standalone stores it in one server's registry, so the path is \\\\server\\namespace — which reintroduces the server name the whole exercise exists to remove. Standalone is for clusters and non-domain environments",
+              "\"Windows Server 2008 mode\" is the CURRENT mode despite the name; the legacy alternative is Windows 2000 Server mode. 2008 mode is required for access-based enumeration on a namespace and scales to tens of thousands of folders instead of about five thousand",
+              "The namespace root share is created read-only for everyone, and that is correct — it holds no files, and users write to the folder targets, which carry their own permissions",
+              "The Site column on the folder targets list is there because referrals are site-aware: in a multi-site domain, DFS hands each client the target in its own AD site, so branch users never pull files across the WAN. This is the feature that makes DFS worth deploying at scale",
+              "A client caches referrals, so a target change is not instant — reconnect the drive or wait out the TTL",
+            ],
+            shots: [
+              {src:"images/dfs-namespace-review.png", cap:"The namespace about to be created: domain-based, 2008 mode, hosted on the member server rather than the DC. The name that matters is the first line — \\\\lab.local\\Shares, with no machine in it."},
+              {src:"images/dfs-client-drive.png", cap:"The payoff, seen from the client. F: is mapped to \\\\lab.local\\Shares\\Finance and contains no server name. H: directly beside it still hardcodes \\\\LAB-DC01\\Homes$ — if that server were ever replaced, H: breaks and F: does not."},
+            ],
+          }},
+        { title: "Replication", desc: "The half that copies bytes",
+          doc: {
+            what: "A DFS Replication group between LAB-DC01 and LAB-FS01 keeping both copies of the Finance share in sync.",
+            why: "Namespaces and Replication are two separate features that get confused constantly because they share a name. A namespace holds pointers and copies nothing. Replication copies actual bytes between servers and knows nothing about namespaces. Either can be used alone; together they give you a path that does not name a server plus more than one server able to answer it.\n\nReplication is multi-master — a change on either side propagates to the other, and conflicts resolve last-writer-wins. The exception is the first pass, which is what the primary member setting governs.",
+            setup: [
+              "Created the share on LAB-FS01 first — a replication target has to exist before it can be replicated to",
+              "DFS Management → Finance → Add Folder Target → \\\\LAB-FS01\\Finance → accepted the prompt to create a replication group",
+              "Primary member: LAB-DC01 — the server that actually held the data",
+              "Topology: full mesh. Schedule: continuous, full bandwidth",
+              "dfsrdiag PollAD on both servers, to skip the wait for them to read the new config out of AD",
+            ],
+            fix: [
+              "PRIMARY MEMBER is the setting to get right. During initial replication its copy is authoritative, and where the same file exists on both sides the other copy is moved aside into PreExisting. Naming the empty server as primary is how people replicate nothing over everything. It is authoritative for the first pass only; after that replication is multi-master",
+              "Topology: hub and spoke needs three or more members and matches branch offices replicating to a central hub. Full mesh has every member replicating with every other and is recommended up to about ten, because N members produce N×(N−1) connections",
+              "Full bandwidth and continuous is right on a LAN. The throttling and scheduling options exist for WAN links, where saturating a branch circuit during business hours is noticed by everybody",
+              "Get-DfsrBacklog is the health check that matters: backlog is the count of files queued but not yet replicated, and zero backlog means the copies are in sync",
+              "Replication groups created from a namespace folder are named after the namespace path (lab.local\\Shares\\Finance), not after anything chosen — worth knowing when going to look for one",
+            ],
+            ref: [
+              "DFS-R replicates files and their NTFS permissions. It does NOT replicate share permissions, share settings such as access-based enumeration, or local groups — those live in each server's own configuration",
+              "That matters: a share with ABE enabled on one target and not the other hides folders from some users and not others, depending on which target they happened to be referred to. Intermittent, path-identical, and horrible to diagnose",
+              "Leaving share permissions open and doing the real work in NTFS avoids maintaining two overlapping permission sets — the effective permission is the more restrictive of the two anyway",
+            ],
+            shots: [
+              {src:"images/dfs-replication-review.png", cap:"The review screen, and the one line worth reading twice: Primary Folder Target is LAB-DC01 — the server holding the data, not the empty one."},
+            ],
+          }},
+        { title: "The migration", desc: "Moving a share off the DC with nobody noticing",
+          doc: {
+            what: "Disabling the LAB-DC01 folder target so that every client is referred to LAB-FS01 instead, completing the move of the Finance share off the domain controller.",
+            why: "This is what the whole build was for. The shares were on a domain controller, which is the wrong place for them, and the usual way to fix that is a weekend, a maintenance window, a communication to users and a day of fixing mapped drives that nobody remembered existed.\n\nInstead: the namespace path never changed, replication had already put an identical copy on the file server, and disabling one target moved every client across. No downtime, no user communication, no mapped drive touched. The disabled target keeps replicating, so it remains a live copy of the data and can be re-enabled instantly if something is wrong.",
+            setup: [
+              "DFS Management → Shares → Finance → Folder Targets → right-click \\\\LAB-DC01\\Finance → Disable Folder Target",
+              "Verified from the client that the mapped drive still worked, and that the DFS tab on the folder properties now showed LAB-FS01 as the active target",
+            ],
+            ref: [
+              "Disabling a target stops referrals to it but leaves it configured and replicating — it stays a current copy, and re-enabling it is one click",
+              "The DFS tab appears on folder properties only when the folder was reached through a namespace. It lists every target and flags which one the client is using, which makes it the fastest way to answer \"which server am I actually talking to\"",
+              "This is the answer to the interview question about server migrations: build the namespace first, add the new server as a second target, let replication catch up, then disable the old target",
+            ],
+            shots: [
+              {src:"images/dfs-targets-migrated.png", cap:"The migration in one screen: the domain controller's target disabled, the file server's enabled, the namespace path unchanged. Every client moved across without being told anything."},
+            ],
+          }},
+      ]},
     { title: "Roadmap", desc: "Where the lab goes next", color: "var(--pink)",
       doc: {
         what: "The planned build-out, sequenced alongside my certification track.",
         why: "Each step stacks on the one before it: hybrid identity extends the on-prem AD I already run, deeper OU and GPO work compounds with Network+ and Security+ topics, and IAM tooling turns directory fundamentals into a specialization.",
       },
       children: [
-      { title: "Dedicated member server", desc: "Get roles off the DC",
-        doc: { what:"A second Windows Server joined to lab.local as a member server, to carry print services and file shares instead of running them on the domain controller.", why:"The lab grew on one server because that is what one server allows, and it now runs roles that no production domain controller should: print spooling above all, plus the file shares. Splitting them is the single largest correctness gap between this lab and a real environment. It also unlocks the things a one-server lab cannot demonstrate — DFS namespaces with real folder targets on separate servers, and disabling the Print Spooler on the DC entirely, which is the standing guidance after PrintNightmare." }},
+      { title: "Move print services to LAB-FS01", desc: "Finish getting roles off the DC",
+        doc: { what:"Rebuild the Finance-Printer queue on LAB-FS01 and disable the Print Spooler service on the domain controller.", why:"LAB-FS01 now exists and the file shares have already moved to it. The spooler is the role that most needs to follow them — a print driver loaded by the spooler runs as SYSTEM, which on a domain controller means the whole directory. Once the queue is rebuilt on the member server, Stop-Service Spooler and Set-Service Spooler -StartupType Disabled on LAB-DC01 closes it." }},
       { title: "Hybrid cloud", desc: "Azure AD Connect",
         doc: { what:"Sync lab.local identities to Microsoft Entra ID using Azure AD Connect.", why:"Hybrid identity — on-prem AD synced to the cloud — is how most real organizations operate today. Building it here connects my Azure certification to a domain I actually run." }},
       { title: "Deeper OU / GPO work", desc: "Grows with Net+ & Sec+",
@@ -1156,7 +1255,7 @@ document.addEventListener("keydown", e => { if (e.key === "Escape") closeDocs();
 const TOP_ORDER = ["Physical layer", "Certifications", "Virtual layer"];
 const BOT_ORDER = ["VLAN lab", "pfSense firewall lab", "Wireshark labs",
                    "Group Policy lab", "Shares & permissions", "OU structure",
-                   "IIS lab", "Print services lab", "Roadmap", "Troubleshooting log"];
+                   "IIS lab", "Print services lab", "DFS lab", "Roadmap", "Troubleshooting log"];
 
 const rootOnly = Object.assign({}, data);
 delete rootOnly.children;
