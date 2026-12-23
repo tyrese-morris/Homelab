@@ -1001,6 +1001,73 @@ const data = {
             ],
           }},
       ]},
+    { title: "Patch management lab", desc: "Two updates, three servers, and an \"up to date\" that wasn't", color: "var(--blue)",
+      doc: {
+        what: "Patched all three Windows Server 2022 machines against NemesIIS (CVE-2026-142748), a flaw being actively exploited at the time, following the same order a production change would: inventory, snapshot, pilot one server, patch, restart, verify.",
+        why: "NemesIIS is a code injection flaw in ASP.NET on the .NET Framework. One crafted web request can run code on an IIS server, with no login needed. Microsoft fixed it on December 8, 2026, and it was being exploited almost immediately.\n\nThe useful part of the lab was not clicking Install. It was working out which servers were actually exposed, choosing which one to risk first, and proving the fix had landed instead of trusting the green tick.",
+        ref: [
+          "Exposure needs IIS plus ASP.NET, so role inventory decides the priority",
+          "Server 2022 needed two updates: the .NET Framework update for NemesIIS, and the out-of-band Windows cumulative update KB5143584 for a separate IIS flaw, CVE-2026-105519",
+          "Starting build on every server: 20348.587. Target build: 20348.6019",
+        ],
+      },
+      children: [
+        { title: "Inventory first", desc: "Which servers are exposed?",
+          doc: {
+            what: "Checked each server for IIS, ASP.NET, its .NET Framework version and its Windows build before changing anything.",
+            why: "A vulnerability notice says what is affected in general. Inventory says what is affected here. All three servers were on the same old build, but they were not equally exposed.",
+            setup: [
+              "hostname",
+              "Get-WindowsFeature Web-Server, Web-Asp-Net, Web-Asp-Net45 | Format-Table Name, InstallState",
+              "(Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\NET Framework Setup\\NDP\\v4\\Full').Version",
+              "winver",
+            ],
+            ref: [
+              "LAB-CM01: IIS and ASP.NET installed, because Configuration Manager needs them. Most exposed",
+              "LAB-DC01: IIS installed for the internal site, without ASP.NET 4.5",
+              "LAB-FS01: no IIS at all. Least exposed, which made it the safest pilot",
+            ],
+            shots: [
+              {src:"images/patch-inventory-cm01.png", cap:"LAB-CM01 with IIS and both ASP.NET features installed. That combination is what NemesIIS needs, so this was the most exposed server in the lab."},
+            ],
+          }},
+        { title: "Pilot on LAB-FS01", desc: "Prove it on one server first",
+          doc: {
+            what: "Patched LAB-FS01 on its own first, with a snapshot to fall back on, before touching the other two.",
+            why: "A patch can break things too. Starting with one low-risk server means a bad update costs one machine and not the domain. Larger environments do the same thing with pilot groups and maintenance windows.",
+            setup: [
+              "Took a VM snapshot as the way back",
+              "Installed the pending updates from Windows Update, including the December .NET Framework update KB5139776",
+              "Restarted, because an update that is waiting on a restart is not protecting anything yet",
+              "Checked the build with winver: 20348.5622, still short of the target",
+              "Checked for updates again, which found KB5143584. Installed it and restarted",
+              "Checked the build again: 20348.6019",
+            ],
+            ref: [
+              "Windows Update said \"You're up to date\" while the server was still missing KB5143584. That message only means nothing else was found at the last check",
+              "The build number is the evidence. Compare it with the one in Microsoft's KB article",
+              "A snapshot is a short-term undo for the change, not a backup. Delete it once the server has proved stable",
+            ],
+            shots: [
+              {src:"images/patch-updates-pending.png", cap:"The first round on LAB-FS01. The December .NET Framework update is KB5139776. The Windows cumulative update offered beside it is from September, not December."},
+              {src:"images/patch-up-to-date.png", cap:"After the first restart, Windows Update reported nothing left to do."},
+              {src:"images/patch-build-5622.png", cap:"The build number disagreed: 5622, not the 6019 that the December fix brings."},
+              {src:"images/patch-second-update.png", cap:"Checking again found KB5143584, the update that had been missing."},
+              {src:"images/patch-build-6019.png", cap:"Build 20348.6019 on LAB-FS01. This is the line that closes the change, not the green tick."},
+            ],
+          }},
+        { title: "The other two servers", desc: "LAB-DC01 and LAB-CM01",
+          doc: {
+            what: "With the pilot patched, repeated the updates on the domain controller and the Configuration Manager server.",
+            why: "The domain controller deserves its own care. This lab has only one, so while it restarts nothing in the domain can sign in fresh, resolve internal names or renew an address. With a second domain controller, you patch one at a time and nobody notices.",
+            ref: [
+              "One command can check every server from one place: Invoke-Command -ComputerName LAB-DC01, LAB-FS01, LAB-CM01 -ScriptBlock { ... } runs the same check on each",
+              "Get-HotFix lists installed updates by KB number, which confirms the .NET half that winver does not show",
+              "dcdiag /q after a domain controller restarts prints only the problems",
+              "Updating servers by hand works for three. The next step is Configuration Manager, which deploys the same updates to groups on a schedule and reports who is missing them",
+            ],
+          }},
+      ]},
     { title: "Roadmap", desc: "Where the lab goes next", color: "var(--pink)",
       doc: {
         what: "The planned build-out, sequenced alongside my certification track.",
@@ -1255,7 +1322,7 @@ document.addEventListener("keydown", e => { if (e.key === "Escape") closeDocs();
 const TOP_ORDER = ["Physical layer", "Certifications", "Virtual layer"];
 const BOT_ORDER = ["VLAN lab", "pfSense firewall lab", "Wireshark labs",
                    "Group Policy lab", "Shares & permissions", "OU structure",
-                   "IIS lab", "Print services lab", "DFS lab", "Roadmap", "Troubleshooting log"];
+                   "IIS lab", "Print services lab", "DFS lab", "Patch management lab", "Roadmap", "Troubleshooting log"];
 
 const rootOnly = Object.assign({}, data);
 delete rootOnly.children;

@@ -316,6 +316,27 @@ Knowing *which* of the three is failing is most of what troubleshooting TLS cons
 
 ---
 
+## Patch management — a live vulnerability, end to end
+
+All three Windows Server 2022 machines patched against **NemesIIS (CVE-2026-142748)**, an
+ASP.NET flaw that lets one web request run code on an IIS server with no login. It was being
+actively exploited at the time.
+
+The order was inventory, snapshot, pilot, patch, restart, verify:
+
+- **Inventory** showed the servers were not equally exposed. LAB-CM01 had IIS and ASP.NET,
+  LAB-DC01 had IIS, and LAB-FS01 had neither.
+- **Pilot** was LAB-FS01, because it had the least to lose. The other two followed.
+- **Verify** caught a problem. Windows Update said *You're up to date* while LAB-FS01 was on
+  build 20348.5622 and still missing KB5143584. Checking again found it, and the build moved
+  to 20348.6019.
+
+![Windows Server build 20348.6019 on LAB-FS01](images/patch-build-6019.png)
+
+**The green tick is not evidence. The build number is.**
+
+---
+
 ## Troubleshooting log
 
 Real failures, root causes, and fixes. I keep this because a build that breaks teaches
