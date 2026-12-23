@@ -379,25 +379,16 @@ a container, so an OU-linked policy can never reach an account living there.
 
 !\[gpresult user settings section showing CN=Administrator,CN=Users with no applied group policy objects](images/gpresult-no-user-policy.png)
 
-**Group Policy failing while every network test passed.** Clients couldn't read SYSVOL or
-reach shares, but `Test-NetConnection` to the DC on port 445 returned true and the firewall
-profile was correct. The domain controller's clock had drifted three hours after repeated VM
-power cycles, and Kerberos rejects authentication beyond a five-minute skew — no warning, no
-grace period. A DC is the authoritative time source for its domain, so when its clock is
-wrong, nothing in the domain can authenticate.
-
 |Problem|Root cause|
 |-|-|
 |ABE enabled and NTFS correct, but the folder still listed|ABE was on the child share while the client connected through the parent — the setting belongs to the share you come in through|
 |A folder stayed visible after that was fixed|The built-in `Users` group was still on its ACL, and on a domain-joined machine that group contains Domain Users|
 |DHCP service running and scope Active, but no client ever leased|Scope built on `194.168.1.0` instead of `192.168.1.0` — it never matched the server's own interface|
 |Firewall installer halted: "cannot reach the Netgate servers"|A net-installer on a VM with one adapter, on an isolated host-only network|
-|Domain authenticating normally while every AD-created file was timestamped three hours early|Both DC and client drifting together — Kerberos compares the two machines to each other, not to real time|
 |`ipconfig /release` returned "no adapter is in the state permissible"|The adapter was statically configured; there was no lease to release|
 |Workstation lost internet after VLAN config|Port moved to a VLAN the router didn't route — segmentation working exactly as designed|
 |VM pulled an address from the wrong range, no gateway|Two DHCP servers on one segment; the hypervisor's own service answered first|
 |New client couldn't locate the domain|DNS pointed at the firewall, which holds none of AD's service records|
-|Group Policy and shares failing domain-wide|Domain controller clock drift past the Kerberos five-minute tolerance|
 |Drive mapping returned "network name cannot be found"|Folder had NTFS permissions but was never actually shared|
 |Client couldn't see the domain at all|VM adapter on the wrong virtual network — IP was in a different subnet entirely|
 |GPO applied to nothing|Test account lived in a container, not an OU|

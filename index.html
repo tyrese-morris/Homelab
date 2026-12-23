@@ -486,7 +486,7 @@ const data = {
             "Home folder holds files and is a drive letter; a roaming profile holds Windows settings and becomes your profile. Different things.",
           ],
           shots: [
-            {src:"images/home-folders-created.png", cap:"Two folders neither of which I created. Setting the path on an account is what makes the folder and grants that user full control of it — which is why pre-creating one by hand is the most common way to break a home drive. The timestamps are a second finding: they're three hours behind real time, which sent me back to the clock-drift entry in this log."},
+            {src:"images/home-folders-created.png", cap:"Two folders neither of which I created. Setting the path on an account is what makes the folder and grants that user full control of it — which is why pre-creating one by hand is the most common way to break a home drive."},
           ],
         }},
       { title: "The access token", desc: "Why group changes need a logoff",
@@ -1187,13 +1187,6 @@ const data = {
             {src:"images/pfsense-dhcp-dns-option.png", cap:"The one-field fix, made at the source. Note the grey 192.168.1.1 — that's placeholder text, meaning the field was empty and pfSense had been defaulting to handing out its own address."},
             {src:"images/dns-resolution-fixed.png", cap:"Same query that failed before, now answered by the DC. Green light to join."},
           ],
-        }},
-      { title: "Kerberos time skew", desc:"Clock three hours off",
-        doc: {
-          what:"Group Policy failed on the client with 'Windows attempted to read the file \\\\lab.local\\sysvol\\...\\gpt.ini and was not successful.' Shares were unreachable. Every network layer tested clean.",
-          why:"The domain controller's clock had drifted about three hours from real time after repeated VM power cycles. Kerberos rejects any authentication where the two machines disagree by more than five minutes — it's replay-attack protection and there's no grace period or warning. So the client could resolve names, reach the server, and open a TCP connection, but every attempt to authenticate was refused. A domain controller is the authoritative time source for the whole domain, so when its clock is wrong, nothing in the domain can authenticate.",
-          fix:["Ruled out the network first: Test-NetConnection to the DC on port 445 returned True, so SMB was reachable","Ruled out the firewall: Get-NetConnectionProfile showed DomainAuthenticated, so file sharing wasn't being blocked","That left authentication, and the clock was visibly wrong on the DC's own taskbar","Corrected the time on the DC, ran w32tm /resync on the client, and Group Policy applied immediately","Enabled 'Synchronize guest time with host' in VMware Tools on each VM so suspend and resume stops causing drift"],
-          ref:["A later observation worth keeping: I caught the same drift a second time, by noticing that files created by Active Directory carried timestamps three hours behind real time — and the domain was authenticating perfectly anyway.","The reason is that Kerberos compares the two machines against each other, not against reality. The client takes its time from the domain controller, so both were three hours wrong, consistently, and they agreed.","Consistent-but-wrong is a latent failure rather than a healthy state. It breaks the moment anything desyncs them — one VM time-syncing to its host and not the other, a newly joined machine, or a certificate with a validity window.","Check with w32tm /query /status and compare it against a clock outside the lab, because nothing inside the domain will tell you."],
         }},
       { title: "Folder had permissions, no share", desc:"NTFS done, sharing skipped",
         doc: {
