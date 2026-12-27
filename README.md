@@ -19,7 +19,7 @@ piece of it explains not just what I set up, but why I set it up that way.
 |**Analysis**|Wireshark — ICMP, DNS and DHCP packet captures|
 
 **Certifications:** CompTIA A+ · CompTIA Network+ (N10-009) · Microsoft AZ-900 ·
-Security+ (SY0-701) in progress
+CompTIA Security+ (SY0-701)
 
 I didn't study for Network+ and then build this. Building it *was* how I studied, and
 I'd configured and broken most of the exam material before I ever saw a practice question.
