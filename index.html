@@ -1068,6 +1068,69 @@ const data = {
             ],
           }},
       ]},
+    { title: "Configuration Manager lab", desc: "SCCM from bare server to first update sync", color: "var(--blue)",
+      doc: {
+        what: "Building Microsoft Configuration Manager (MCM, still widely called SCCM) on its own server, LAB-CM01, so updates can be pushed to machines from one place. The site is up, WSUS is connected, and the first update sync has been started.",
+        why: "The patching lab showed the limit of doing it by hand: signing in to three servers one at a time is fine, and three hundred is not. Configuration Manager lets you choose the updates once, pick a group, set a time, and then see which machines are still missing them.\n\nThis lab is in progress. Choosing products, installing the client and deploying the first update come next.",
+        ref: [
+          "Site server: LAB-CM01, Windows Server 2022, Configuration Manager 2509, stand-alone primary site PS1",
+          "Database: SQL Server 2022 on the same server",
+          "Roles so far: management point, distribution point, software update point",
+        ],
+      },
+      children: [
+        { title: "How a patch reaches a PC", desc: "The pieces, in order",
+          doc: {
+            what: "The path one update takes from Microsoft to a computer, and which piece handles each step.",
+            why: "Knowing the order is what makes this possible to troubleshoot. When a machine doesn't get its patch, the question is which step it stopped at.",
+            setup: [
+              "WSUS gets the list of available updates from Microsoft",
+              "The software update point connects WSUS to Configuration Manager, which stores the list in SQL",
+              "An administrator deploys an update to a collection, which is a group of computers",
+              "The client on each PC checks in with the management point and asks what it has been assigned",
+              "The PC downloads the files from a distribution point",
+              "It installs the update and reports the result back",
+            ],
+          }},
+        { title: "Site install", desc: "Failed twice before it worked",
+          doc: {
+            what: "Installed the primary site. Setup reported that it had finished, but the site was not working, and the first fix was not the right one.",
+            why: "The setup wizard saying it is complete is not proof. The proof is the main service running, the management point answering, and the console connecting. The full story is in the troubleshooting log.",
+            setup: [
+              "Get-Service SMS* | Format-Table Name, Status",
+              "(Invoke-WebRequest \"http://LAB-CM01.lab.local/sms_mp/.sms_aut?mplist\" -UseBasicParsing).StatusCode",
+            ],
+            ref: [
+              "SMS_EXECUTIVE is the main service. If it is missing, nothing else gets installed",
+              "The management point address should return 200. A 404 means it is not installed",
+              "SMS_SITE_BACKUP showing Stopped is normal. It only runs during a scheduled backup",
+            ],
+            shots: [
+              {src:"images/mcm-services-running.png", cap:"SMS_EXECUTIVE running on LAB-CM01. It was missing after both failed installs."},
+              {src:"images/mcm-console-connected.png", cap:"The console connected to the site for the first time."},
+            ],
+          }},
+        { title: "WSUS and the software update point", desc: "Where the update list comes from",
+          doc: {
+            what: "Installed WSUS on LAB-CM01, put its database on the existing SQL Server, and added the software update point role that connects it to Configuration Manager.",
+            why: "Configuration Manager does not get the update list itself. WSUS does that part, and Configuration Manager decides who gets what and when. Microsoft no longer adds features to WSUS, but Configuration Manager still depends on it.",
+            setup: [
+              "Install-WindowsFeature UpdateServices-Services, UpdateServices-DB -IncludeManagementTools",
+              "New-Item C:\\WSUS -ItemType Directory -Force",
+              "& \"C:\\Program Files\\Update Services\\Tools\\WsusUtil.exe\" postinstall SQL_INSTANCE_NAME=\"LAB-CM01\" CONTENT_DIR=C:\\WSUS",
+              "Added the Software update point role in the console, on ports 8530 and 8531",
+              "Confirmed the role in SUPSetup.log, then started the first sync and watched it in wsyncmgr.log",
+            ],
+            ref: [
+              "Don't run the WSUS setup wizard. Configuration Manager manages those settings, and changing them in both places causes conflicts",
+              "Keep products and classifications narrow. Every extra product adds updates to sync, store and sort through",
+              "Server 2022 is listed as \"Microsoft Server operating system-21H2\" in the product list",
+            ],
+            shots: [
+              {src:"images/mcm-wsus-installed.png", cap:"WSUS installed and connected to SQL Server. The orange warning is a reminder to run the second command, which finishes the setup."},
+            ],
+          }},
+      ]},
     { title: "Roadmap", desc: "Where the lab goes next", color: "var(--pink)",
       doc: {
         what: "The planned build-out, sequenced alongside my certification track.",
@@ -1091,6 +1154,21 @@ const data = {
         why: "Troubleshooting was the highest-weighted domain on the Network+ exam, and honestly it's where the real learning happened. A smooth build teaches you the steps; a broken one teaches you the system. I keep this log so every problem becomes a pattern I'll recognize next time — and a few of these I came back to later and found a deeper root cause than the one I first wrote down.",
       },
       children: [
+      { title: "Configuration Manager built itself halfway", desc:"A 404 that came from a SQL driver",
+        doc: {
+          what:"Configuration Manager setup reported that it had finished, but the management point returned a 404 and the console could not connect.",
+          why:"The 404 was the last link in a chain. The management point was missing because SMS_EXECUTIVE, the main service, had never been installed. That was missing because the component that installs it could not connect to SQL. sitecomp.log showed the same failed connection every five seconds.\n\nMy first theory was wrong. Setup had been run from LAB-CM01's local Administrator account instead of a domain account, so I fixed that and reinstalled. It failed in exactly the same way. It was worth correcting, but it was not the cause.\n\nWhat made this hard to see was that SQL looked healthy. It was running, it was not rejecting any logins, and test connections from PowerShell worked. The cause was the ODBC driver, the software that programs use to talk to SQL. Version 18.7.1.1 was installed, and Microsoft lists it as a known problem with Configuration Manager 2603 and earlier. This site is 2509.",
+          fix:[
+            "Followed the failure back one step at a time: 404, missing service, failed SQL connection, driver",
+            "Searched for the exact error text from the log, which led to other reports of the same failure and to Microsoft's list of driver versions to avoid",
+            "Checked the installed version with (Get-Item C:\\Windows\\System32\\msodbcsql18.dll).VersionInfo.FileVersion",
+            "Replaced 18.7.1.1 with 18.6.2.1 and restarted. Configuration Manager finished building itself with no third reinstall",
+            "Newest is not always supported. Check the product's prerequisites page before updating a driver it depends on",
+          ],
+          shots:[
+            {src:"images/mcm-sql-errors.png", cap:"sitecomp.log on LAB-CM01, failing to reach SQL and trying again every five seconds."},
+            {src:"images/mcm-console-failed.png", cap:"The console after the second install. Every suggestion here is about permissions or the network, and the cause was neither."},
+          ]}},
       { title: "Deployed printer never arrived", desc:"Three causes, and 'Applied' meaning nothing",
         doc: {
           what:"A printer deployed by Group Policy that never appeared on the client, through three distinct causes stacked behind one another.",
@@ -1315,7 +1393,7 @@ document.addEventListener("keydown", e => { if (e.key === "Escape") closeDocs();
 const TOP_ORDER = ["Physical layer", "Certifications", "Virtual layer"];
 const BOT_ORDER = ["VLAN lab", "pfSense firewall lab", "Wireshark labs",
                    "Group Policy lab", "Shares & permissions", "OU structure",
-                   "IIS lab", "Print services lab", "DFS lab", "Patch management lab", "Roadmap", "Troubleshooting log"];
+                   "IIS lab", "Print services lab", "DFS lab", "Patch management lab", "Configuration Manager lab", "Roadmap", "Troubleshooting log"];
 
 const rootOnly = Object.assign({}, data);
 delete rootOnly.children;

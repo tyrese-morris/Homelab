@@ -337,6 +337,24 @@ The order was inventory, snapshot, pilot, patch, restart, verify:
 
 ---
 
+## Configuration Manager (SCCM) — in progress
+
+Patching three servers by hand works. Patching three hundred does not. **LAB-CM01** runs
+Configuration Manager 2509 with SQL Server 2022, so updates can be deployed to groups of
+machines and reported on from one place.
+
+- **Working:** the primary site, management point, distribution point, WSUS, and the software
+  update point. The first update sync has been started.
+- **Next:** choose products, install the client, and deploy the first update.
+
+Setup said it had finished twice while the site was broken. The cause was a SQL driver version
+that Microsoft lists as incompatible with this release. The full trail is in the
+troubleshooting log.
+
+![Configuration Manager services running on LAB-CM01](images/mcm-services-running.png)
+
+---
+
 ## Troubleshooting log
 
 Real failures, root causes, and fixes. I keep this because a build that breaks teaches
@@ -381,6 +399,7 @@ a container, so an OU-linked policy can never reach an account living there.
 
 |Problem|Root cause|
 |-|-|
+|Configuration Manager setup finished, but the management point returned 404 and the console could not connect|ODBC driver 18.7.1.1, a version Microsoft lists as a known problem with Configuration Manager 2603 and earlier, blocked the connection to SQL. Replaced with 18.6.2.1|
 |ABE enabled and NTFS correct, but the folder still listed|ABE was on the child share while the client connected through the parent — the setting belongs to the share you come in through|
 |A folder stayed visible after that was fixed|The built-in `Users` group was still on its ACL, and on a domain-joined machine that group contains Domain Users|
 |DHCP service running and scope Active, but no client ever leased|Scope built on `194.168.1.0` instead of `192.168.1.0` — it never matched the server's own interface|
