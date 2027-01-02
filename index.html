@@ -1131,6 +1131,59 @@ const data = {
             ],
           }},
       ]},
+    { title: "Azure zero trust lab", desc: "A segmented network where nothing is trusted by default", color: "var(--cyan)",
+      doc: {
+        what: "A small Azure network built on one rule: being inside the network does not make a machine trusted. Management and servers sit in separate subnets, and the only path between them is Remote Desktop from management to servers.",
+        why: "Azure's defaults let everything in a virtual network talk to everything else. If one machine is compromised, every other machine is reachable from it on every port. Moving between machines like that is called lateral movement, and it is how one bad click becomes a company-wide incident.\n\nIt is the cloud version of work already done here with pfSense rules. The names change, but the thinking does not: block by default, then allow only what has a reason.\n\nThis lab is in progress. There are no screenshots because it runs in a shared sandbox.",
+        ref: [
+          "Network: vnet-zt-lab, 10.10.0.0/16",
+          "snet-mgmt, 10.10.1.0/24: where administrators connect from",
+          "snet-servers, 10.10.2.0/24: the servers being protected",
+          "Two small Windows Server 2025 VMs, neither with a public IP address",
+        ],
+      },
+      children: [
+        { title: "The default that breaks zero trust", desc: "AllowVnetInBound, and how to beat it",
+          doc: {
+            what: "Attached a network security group to the server subnet and overrode the default rule that trusts the whole virtual network.",
+            why: "Every network security group starts with AllowVnetInBound, which allows any port and any protocol from anywhere inside the network. Default rules cannot be deleted, but they sit at priority 65000 and the lowest number wins. A custom rule above them settles the question first.",
+            setup: [
+              "Priority 100, Allow-RDP-From-Mgmt: allow TCP 3389 from 10.10.1.0/24 to 10.10.2.0/24",
+              "Priority 4000, Deny-VNet-Inbound: deny everything else from the VirtualNetwork service tag",
+              "Associated the group with snet-servers",
+            ],
+            ref: [
+              "Rules are checked from the lowest number up, and the first match decides",
+              "The gap between 100 and 4000 leaves room for more allow rules without renumbering",
+              "A network security group does nothing until it is associated, the same way a GPO does nothing until it is linked",
+              "Azure warns that the deny rule also blocks its load balancer. There isn't one here. If one were added, it would need its own allow rule",
+            ],
+          }},
+        { title: "Testing with no way in", desc: "No public IP, and Run command instead",
+          doc: {
+            what: "Tested the rules from inside the management VM without opening any path to it from the internet.",
+            why: "A public IP with RDP open to everyone is a common way servers get attacked. Run command sends a script to a VM through Azure itself, so the test needed no inbound port at all.\n\nThe portal's Run command page refused to list its commands. Access here is limited to one resource group, and my best guess is that the page looks them up at subscription level. Running the same thing from Cloud Shell worked.",
+            setup: [
+              "Invoke-AzVMRunCommand -ResourceGroupName <resource group> -VMName vm-mgmt -CommandId RunPowerShellScript -ScriptString \"Test-NetConnection 10.10.2.4 -Port 3389\"",
+              "Port 3389 (RDP): TcpTestSucceeded True. The allow rule works",
+              "Port 445 (SMB file sharing): TcpTestSucceeded False",
+            ],
+            ref: [
+              "The 445 result is not full proof of the deny rule. Windows Firewall on the server could have blocked it too",
+              "Next step: IP flow verify in Network Watcher, which names the exact rule that allowed or denied the traffic",
+            ],
+          }},
+        { title: "What the network can't do", desc: "Where identity takes over",
+          doc: {
+            what: "The next part of the lab: controlling who can use the one path that is open.",
+            why: "The firewall can confirm that a connection came from the management subnet. It cannot tell a real administrator from someone using a stolen password there. Network rules shrink the number of doors, and identity decides who gets through the ones that are left.",
+            ref: [
+              "Least privilege: each person and each machine gets only the access its job needs",
+              "Just-in-time access: an administrative role that is switched on when needed and expires by itself",
+              "Multifactor authentication, so a password alone is not enough",
+            ],
+          }},
+      ]},
     { title: "Roadmap", desc: "Where the lab goes next", color: "var(--pink)",
       doc: {
         what: "The planned build-out, sequenced alongside my certification track.",
@@ -1393,7 +1446,7 @@ document.addEventListener("keydown", e => { if (e.key === "Escape") closeDocs();
 const TOP_ORDER = ["Physical layer", "Certifications", "Virtual layer"];
 const BOT_ORDER = ["VLAN lab", "pfSense firewall lab", "Wireshark labs",
                    "Group Policy lab", "Shares & permissions", "OU structure",
-                   "IIS lab", "Print services lab", "DFS lab", "Patch management lab", "Configuration Manager lab", "Roadmap", "Troubleshooting log"];
+                   "IIS lab", "Print services lab", "DFS lab", "Patch management lab", "Configuration Manager lab", "Azure zero trust lab", "Roadmap", "Troubleshooting log"];
 
 const rootOnly = Object.assign({}, data);
 delete rootOnly.children;

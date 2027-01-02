@@ -355,6 +355,20 @@ troubleshooting log.
 
 ---
 
+## Azure zero trust — in progress
+
+A segmented Azure network where being inside does not mean being trusted. Management and
+servers sit in separate subnets, and no machine has a public IP address.
+
+- **The problem:** Azure's default `AllowVnetInBound` rule lets everything in a virtual
+  network reach everything else, on every port.
+- **The fix:** allow RDP from the management subnet at priority 100, then deny the rest of the
+  virtual network at priority 4000.
+- **The test:** from the management VM, port 3389 connected and port 445 did not. The server's
+  own firewall could also explain the 445 result, so confirming which rule blocked it is next.
+
+---
+
 ## Troubleshooting log
 
 Real failures, root causes, and fixes. I keep this because a build that breaks teaches
