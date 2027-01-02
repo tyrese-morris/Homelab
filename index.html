@@ -1140,6 +1140,7 @@ const data = {
           "snet-mgmt, 10.10.1.0/24: where administrators connect from",
           "snet-servers, 10.10.2.0/24: the servers being protected",
           "Two small Windows Server 2025 VMs, neither with a public IP address",
+          "One storage account, reachable only from snet-mgmt",
         ],
       },
       children: [
@@ -1170,7 +1171,30 @@ const data = {
             ],
             ref: [
               "The 445 result is not full proof of the deny rule. Windows Firewall on the server could have blocked it too",
-              "Next step: IP flow verify in Network Watcher, which names the exact rule that allowed or denied the traffic",
+              "IP flow verify in Network Watcher would name the exact rule, but it needs access outside this resource group, so it was refused",
+              "Next step: allow 445 from the management subnet for a moment and test again. If it connects, the deny rule was what blocked it",
+            ],
+          }},
+        { title: "Locking down storage", desc: "Two locks: where you are, and who you are",
+          doc: {
+            what: "Created a storage account and limited it to the management subnet, then tried to open it from outside the network.",
+            why: "A storage account is a file server with no server to manage, and by default it answers from anywhere on the internet. It needs two separate locks. The network rule decides where a connection may come from, and permissions decide who may read the data. Passing one is not enough.",
+            setup: [
+              "General purpose v2, Standard performance, LRS redundancy, which keeps three copies in one datacenter",
+              "Required secure transfer, so only HTTPS connections are accepted",
+              "Turned off anonymous access, so nobody can read files without signing in",
+              "Limited public access to selected virtual networks and allowed snet-mgmt, using a service endpoint",
+              "Tagged it with the project name, so its cost can be traced back to this lab",
+            ],
+            fix: [
+              "Checked the Networking page afterwards and found snet-servers was allowed as well. Removed it, so only the management subnet is left",
+              "The settings page is the evidence, not the memory of what was clicked",
+            ],
+            ref: [
+              "From outside the network, the portal still listed the containers, but opening one returned an access error. The list comes from Azure's management side, and the files sit behind the storage firewall",
+              "Still to test: that the management VM can get in",
+              "A service endpoint is a setting on the subnet. A private endpoint gives the storage its own private IP address, costs money and needs DNS set up",
+              "Azure Files offers real file shares over SMB, mapped as a drive letter like any Windows share",
             ],
           }},
         { title: "What the network can't do", desc: "Where identity takes over",

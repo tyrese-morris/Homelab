@@ -366,6 +366,8 @@ servers sit in separate subnets, and no machine has a public IP address.
   virtual network at priority 4000.
 - **The test:** from the management VM, port 3389 connected and port 445 did not. The server's
   own firewall could also explain the 445 result, so confirming which rule blocked it is next.
+- **The storage:** one storage account, HTTPS only, no anonymous access, and reachable only from
+  the management subnet. Opening it from outside the network returned an access error.
 
 ---
 
